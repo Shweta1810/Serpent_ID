@@ -8,19 +8,17 @@ IMPORTANT:
 - Validation accuracy is not a guaranteed deployment accuracy.
 Run: python train_mobilenetv4.py --epochs 30 --batch-size 16
 """ 
-import argparse, json, random, csv
+import argparse, json, random, re, hashlib, csv
 from pathlib import Path
 from collections import Counter
 import numpy as np
 import torch
 from torch import nn
 from torch.utils.data import Dataset, DataLoader, WeightedRandomSampler
-from PIL import ImageFile
+from PIL import Image, ImageFile
 import timm
 from timm.data import resolve_model_data_config, create_transform
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
-
-from serpent_utils import list_species_images, load_rgb_image, norm_name
 
 ImageFile.LOAD_TRUNCATED_IMAGES = True
 ROOT = Path(__file__).parent
@@ -30,21 +28,25 @@ REPORT_DIR = ROOT / "reports"
 MODEL_DIR.mkdir(exist_ok=True)
 REPORT_DIR.mkdir(exist_ok=True)
 MODEL_NAME = "mobilenetv4_conv_medium.e500_r256_in1k"
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
+
+def norm(s):
+    return re.sub(r"[^a-z0-9]+", "", str(s).lower())
 
 def load_reference_names():
     import pandas as pd
     book = ROOT / "data" / "Indian_Snake_Identification_Dataset_56_Species.xlsx"
     if not book.exists(): return {}
     df = pd.read_excel(book, sheet_name="Snake Reference")
-    return {norm_name(r["Scientific name"]): str(r["Scientific name"]).strip()
+    return {norm(r["Scientific name"]): str(r["Scientific name"]).strip()
             for _, r in df.iterrows() if str(r.get("Scientific name", "")).strip()}
 
 def audit_dataset():
     reference = load_reference_names()
     rows, class_counts = [], {}
     for folder in sorted(p for p in IMAGE_ROOT.iterdir() if p.is_dir()):
-        imgs = list_species_images(folder)
-        canonical = reference.get(norm_name(folder.name), folder.name.replace("_", " "))
+        imgs = sorted(p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in IMAGE_EXTS)
+        canonical = reference.get(norm(folder.name), folder.name.replace("_", " "))
         class_counts[canonical] = len(imgs)
         rows.append((folder, canonical, imgs))
     all_names = set(reference.values())
@@ -61,7 +63,7 @@ class SnakeDataset(Dataset):
     def __len__(self): return len(self.records)
     def __getitem__(self, i):
         path, label = self.records[i]
-        image = load_rgb_image(path)
+        with Image.open(path) as im: image = im.convert("RGB")
         return self.transform(image), label
 
 def main():
@@ -97,7 +99,7 @@ def main():
             singleton.append(name)
 
     print(f"Images: {sum(len(v) for v in records_by_class.values())}")
-    print(f"Classes with photos: {len(labels)} / {len(labels) + len(missing)}")
+    print(f"Classes with photos: {len(labels)} / 56")
     print(f"Classes missing entirely: {len(missing)}")
     print(f"Classes with one photo (no independent validation): {len(singleton)}")
     print(f"Train: {len(train_records)} | Validation: {len(val_records)}")

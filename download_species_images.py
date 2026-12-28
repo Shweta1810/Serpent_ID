@@ -26,13 +26,6 @@ from urllib.parse import urlparse
 import pandas as pd
 import requests
 
-from serpent_utils import (
-    IMAGE_EXTS,
-    find_species_folder as _find_species_folder,
-    list_species_images,
-    norm_name,
-)
-
 try:
     from PIL import Image
 except ImportError:
@@ -49,10 +42,11 @@ ALLOWED = {"cc0", "cc-by", "cc-by-sa", "cc-by-nc"}
 HEADERS = {
     "User-Agent": "SerpentID-Educational-Prototype/2.0 (licensed image research)"
 }
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 
 
 def slug(value):
-    return norm_name(value)
+    return re.sub(r"[^a-z0-9]+", "_", str(value).strip().lower()).strip("_")
 
 
 def request_json(url, params=None):
@@ -113,11 +107,23 @@ def save_manifest(records):
 
 def find_species_folder(scientific_name):
     """Find an existing folder without creating case-only duplicates."""
-    return _find_species_folder(IMAGE_ROOT, scientific_name, create=True)
+    target = slug(scientific_name)
+    if IMAGE_ROOT.exists():
+        for folder in IMAGE_ROOT.iterdir():
+            if folder.is_dir() and slug(folder.name) == target:
+                return folder
+    folder = IMAGE_ROOT / target
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
 
 
 def image_files(folder):
-    return list_species_images(folder)
+    if not folder.exists():
+        return []
+    return [
+        p for p in folder.rglob("*")
+        if p.is_file() and p.suffix.lower() in IMAGE_EXTS
+    ]
 
 
 def file_sha256(path):
